@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import Link from "next/link";
 import { startAnalysis, getStreamUrl } from "@/lib/api";
 import { SECTION_CONFIG } from "@/lib/constants";
 import type {
   AISectionState,
   AnalysisStatus,
+  CompleteEvent,
   LanguageStats,
   QualityScore,
   RepoMetadata,
   TechStack,
 } from "@/lib/types";
 import { useSSE } from "@/hooks/useSSE";
+import { useHistory } from "@/hooks/useHistory";
 import { ProgressBar } from "@/components/layout/ProgressBar";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { URLInput } from "@/components/analyze/URLInput";
@@ -26,6 +29,7 @@ export default function HomePage() {
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [analysisId, setAnalysisId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<RepoMetadata | null>(null);
   const [stats, setStats] = useState<LanguageStats | null>(null);
   const [techStack, setTechStack] = useState<TechStack | null>(null);
@@ -34,6 +38,13 @@ export default function HomePage() {
     {}
   );
   const [error, setError] = useState<string | null>(null);
+
+  // Refs for values needed inside stable callbacks
+  const repoUrlRef = useRef("");
+  const metadataRef = useRef<RepoMetadata | null>(null);
+  const qualityScoreRef = useRef(0);
+
+  const { history, addEntry } = useHistory();
 
   // SSE callbacks
   const onStatus = useCallback(
@@ -47,6 +58,7 @@ export default function HomePage() {
       setStatusMessage(event.message);
       if (event.metadata) {
         setMetadata(event.metadata);
+        metadataRef.current = event.metadata;
       }
     },
     []
@@ -58,6 +70,14 @@ export default function HomePage() {
 
   const onTechStack = useCallback((data: TechStack) => {
     setTechStack(data);
+  }, []);
+
+  const onFileTree = useCallback(() => {
+    // File tree stored in backend cache — accessed via explore page
+  }, []);
+
+  const onDependencies = useCallback(() => {
+    // Dependencies stored in backend cache — accessed via explore page
   }, []);
 
   const onAIChunk = useCallback(
@@ -101,13 +121,28 @@ export default function HomePage() {
 
   const onQualityScore = useCallback((data: QualityScore) => {
     setQualityScore(data);
+    qualityScoreRef.current = data.overall;
   }, []);
 
-  const onComplete = useCallback(() => {
-    setStatus("complete");
-    setProgress(100);
-    setStreamUrl(null);
-  }, []);
+  const onComplete = useCallback(
+    (event: CompleteEvent) => {
+      setStatus("complete");
+      setProgress(100);
+      setStreamUrl(null);
+      setAnalysisId(event.analysis_id);
+      if (metadataRef.current) {
+        addEntry({
+          id: event.analysis_id,
+          repoUrl: repoUrlRef.current,
+          repoName: metadataRef.current.name,
+          owner: metadataRef.current.owner,
+          analyzedAt: new Date().toISOString(),
+          qualityScore: qualityScoreRef.current,
+        });
+      }
+    },
+    [addEntry]
+  );
 
   const onError = useCallback((event: { message: string }) => {
     setError(event.message);
@@ -119,6 +154,8 @@ export default function HomePage() {
     onStatus,
     onStats,
     onTechStack,
+    onFileTree,
+    onDependencies,
     onAIChunk,
     onAISectionComplete,
     onQualityScore,
@@ -128,18 +165,23 @@ export default function HomePage() {
 
   // Handle form submission
   async function handleAnalyze(url: string) {
+    repoUrlRef.current = url;
     setStatus("analyzing");
     setProgress(0);
     setStatusMessage("Starting analysis...");
+    setAnalysisId(null);
     setMetadata(null);
     setStats(null);
     setTechStack(null);
     setQualityScore(null);
     setAISections({});
     setError(null);
+    metadataRef.current = null;
+    qualityScoreRef.current = 0;
 
     try {
       const res = await startAnalysis(url);
+      setAnalysisId(res.analysis_id);
       setStreamUrl(getStreamUrl(res.analysis_id));
     } catch (err) {
       setError(
@@ -182,6 +224,45 @@ export default function HomePage() {
                 </p>
               </div>
             </div>
+
+            {/* Recent history */}
+            {history.length > 0 && (
+              <div className="mt-8 w-full max-w-2xl">
+                <h2 className="mb-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Recent Analyses
+                </h2>
+                <div className="space-y-2">
+                  {history.slice(0, 5).map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between rounded-lg border border-gray-800 bg-gray-900/50 px-4 py-2.5"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {entry.owner}/{entry.repoName}
+                        </p>
+                        <p className="text-xs text-gray-600">
+                          {new Date(entry.analyzedAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {entry.qualityScore > 0 && (
+                          <span className="text-xs text-gray-400">
+                            Score: {entry.qualityScore}
+                          </span>
+                        )}
+                        <Link
+                          href={`/explore/${entry.id}`}
+                          className="rounded bg-gray-800 px-2.5 py-1 text-xs text-gray-300 hover:bg-gray-700 transition-colors"
+                        >
+                          View
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -191,6 +272,21 @@ export default function HomePage() {
             {/* URL input during analysis */}
             {status === "analyzing" && (
               <URLInput onSubmit={handleAnalyze} isLoading={true} />
+            )}
+
+            {/* Explore button on complete */}
+            {status === "complete" && analysisId && (
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-emerald-400 font-medium">
+                  Analysis complete
+                </p>
+                <Link
+                  href={`/explore/${analysisId}`}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 transition-colors"
+                >
+                  Explore Repository
+                </Link>
+              </div>
             )}
 
             {/* Status message */}

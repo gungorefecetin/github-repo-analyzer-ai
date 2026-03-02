@@ -175,3 +175,55 @@ export interface AISectionState {
 }
 
 export type AnalysisStatus = "idle" | "analyzing" | "complete" | "error";
+
+// --- Full Analysis Response (GET /api/repo/:id) ---
+
+export interface RepoAnalysis {
+  analysis_id: string;
+  repo_url: string;
+  repo_name: string;
+  owner: string;
+  status: string;
+  metadata?: RepoMetadata;
+  file_tree?: FileTreeNode;
+  stats?: LanguageStats;
+  tech_stack?: TechStack;
+  dependencies?: DependencyGraph;
+  ai_analysis?: AIAnalysis;
+  quality_score?: QualityScore;
+  duration_ms?: number;
+}
+
+// --- Compare ---
+
+export interface CompareMetric {
+  a: number;
+  b: number;
+  winner: "a" | "b" | "tie";
+}
+
+export interface CompareResponse {
+  repo_a: {
+    name: string;
+    owner: string;
+    quality_score: QualityScore;
+  };
+  repo_b: {
+    name: string;
+    owner: string;
+    quality_score: QualityScore;
+  };
+  comparison: Record<string, CompareMetric>;
+  ai_summary: string | null;
+}
+
+// --- History ---
+
+export interface HistoryEntry {
+  id: string;
+  repoUrl: string;
+  repoName: string;
+  owner: string;
+  analyzedAt: string;
+  qualityScore: number;
+}
